@@ -1,0 +1,32 @@
+1.  Security is an essential part of SDLC, so pushing secuirty to the left is paramount, rather than patching updates after release. Taking devops approcah to security, which is devsecOps and intergaring secuirty and validation throughout sdlc.
+
+-- Pre-Hook commits.
+	prevent secrets in Git repositories.
+	APi keys, private keys ssh key,tokens. anything that can be use to access valaubale assets
+
+Git leaks: searches for anything that looks like credientials or secret keys.
+
+export path_to_host_folder_to_scan=/Users/emelie/juice-shop
+
+docker run -v ${path_to_host_folder_to_scan}...... 
+
+This gives us an insight of the exposed secrets in our application code.
+
+Integrate into CI pipeline.
+ 
+
+
+ DefectDojo
+ Integrates with a lot of tools, it can be configured to push to jira, slack and others if the report is critical.
+ Hierarchy
+	Product Type- Secure app
+		new product - Juice shop
+		engagements
+			 
+CWE = common weakness enumeration
+CVE = common vulnerability enumeration			 
+
+SAST == scans for code vulnerabilities
+SCA.. software composition analysis  === scans for vulnerabilities in your dependencies
+
+

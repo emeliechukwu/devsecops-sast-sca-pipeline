@@ -1,0 +1,250 @@
+name: Security and CI
+
+# GitLab equivalent: workflow-level rules / pipeline triggers.
+# This pipeline runs for pushes, pull requests, and manual runs from the Actions tab.
+on:
+  push:
+  # pull_request:
+  workflow_dispatch:
+
+# Give every job read-only repository access unless a job needs more.
+permissions:
+  contents: read
+
+# Shared variables are available to every job (similar to GitLab CI/CD variables).
+env:
+  IMAGE_NAME: emeliechukwu/juice-shop
+  IMAGE_TAG: 1.1.0
+
+# GitHub Actions has no stages key. Jobs without "needs" start in parallel.
+# Use "needs" below to create stage-like ordering and dependency relationships.
+jobs:
+  # Test job: this must pass before the Docker image job can run.
+  yarn_test:
+    name: Yarn tests
+    # Each job gets a fresh hosted runner unless a self-hosted runner is configured.
+    runs-on: ubuntu-latest
+    steps:
+      # A runner starts empty, so check out the repository before using its files.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      # Cache speeds up later runs; it is not a downloadable build/report artifact.
+      - name: Restore Yarn dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            node_modules
+            .yarn
+          key: ${{ runner.os }}-node-18-yarn-${{ hashFiles('yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-node-18-yarn-
+
+      # Cache restores files but does not replace installing project dependencies.
+      - name: Install dependencies
+        run: |
+          corepack enable
+          yarn install --ignore-engines
+
+      - name: Run tests
+        run: yarn test
+
+  # Security scans are separate jobs, so they can run concurrently with each other
+  # and with the test job, similar to independent jobs in the same GitLab stage.
+  # Each scanner saves its report as an artifact for the upload_reports job below.
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-latest
+    # Report findings without failing the overall pipeline (GitLab allow_failure: true).
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for secrets
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo" \
+            -w /repo \
+            zricethezav/gitleaks \
+            detect --verbose --source . -f json -r gitleaks.json
+
+      # Artifacts persist files after this runner is discarded and can be downloaded
+      # by another job or from the completed workflow run.
+      - name: Save Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: gitleaks.json
+          if-no-files-found: warn
+
+  njsscan:
+    name: njsscan
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install scanners
+        run: |
+          python -m pip install --upgrade njsscan semgrep
+
+      - name: Scan with njsscan
+        run: njsscan --exit-warning . --sarif -o njsscan.sarif
+
+      - name: Save njsscan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: njsscan-report
+          path: njsscan.sarif
+          if-no-files-found: warn
+
+  semgrep:
+    name: Semgrep
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Semgrep
+        run: python -m pip install --upgrade semgrep
+
+      - name: Scan with Semgrep
+        env:
+          SEMGREP_RULES: p/javascript
+        run: semgrep ci --json --output semgrep.json
+
+      - name: Save Semgrep report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-report
+          path: semgrep.json
+          if-no-files-found: warn
+
+  retire:
+    name: Retire.js
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      # Reuse the same dependency cache as the test job.
+      - name: Restore Yarn dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            node_modules
+            .yarn
+          key: ${{ runner.os }}-node-18-yarn-${{ hashFiles('yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-node-18-yarn-
+
+      - name: Install Retire.js
+        run: npm install --global retire
+
+      - name: Scan with Retire.js
+        run: retire --path . --outputformat json --outputpath retire.json
+
+      - name: Save Retire.js report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: retire-report
+          path: retire.json
+          if-no-files-found: warn
+
+  # GitLab "needs" equivalent: wait until every scanner job has finished.
+  # This is an explicit dependency; without "needs", this job could start immediately.
+  # upload_reports:
+  #   name: Upload scanner reports
+  #   runs-on: ubuntu-latest
+  #   # Run even if a dependency failed, so reports from completed scans can be collected.
+  #   if: always()
+  #   needs:
+  #     - gitleaks
+  #     - njsscan
+  #     - semgrep
+  #     - retire
+  #   steps:
+  #     - name: Checkout repository
+  #       uses: actions/checkout@v4
+
+  #     # Artifacts are transferred between jobs explicitly; files in another job's
+  #     # workspace are not automatically available here.
+  #     - name: Download scanner reports
+  #       uses: actions/download-artifact@v4
+  #       with:
+  #         path: reports
+  #         pattern: "*-report"
+  #         merge-multiple: true
+
+  #     - name: Set up Python
+  #       uses: actions/setup-python@v5
+  #       with:
+  #         python-version: "3.x"
+
+  #     - name: Install report uploader dependency
+  #       run: python -m pip install requests
+
+  #     - name: Upload reports
+  #       run: |
+  #         python3 upload-reports.py reports/gitleaks.json
+  #         python3 upload-reports.py reports/njsscan.sarif
+  #         python3 upload-reports.py reports/semgrep.json
+  #         python3 upload-reports.py reports/retire.json
+
+  # GitLab build stage equivalent: do not build until tests and report handling finish.
+  build_image:
+    name: Build and push Docker image
+    runs-on: ubuntu-latest
+    needs:
+      # Both jobs must complete successfully before this job starts.
+      - yarn_test
+      # - upload_reports
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t "$IMAGE_NAME:$IMAGE_TAG" .
+
+      # Never publish an image from an untrusted pull request.
+      # Configure these as repository Actions secrets, not plain workflow variables.
+      - name: Log in to Docker Hub
+        if: github.event_name != 'pull_request'
+        env:
+          DOCKER_USER: ${{ secrets.DOCKER_USER }}
+          DOCKER_PASS: ${{ secrets.DOCKER_PASS }}
+        run: echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+      - name: Push Docker image
+        if: github.event_name != 'pull_request'
+        run: docker push "$IMAGE_NAME:$IMAGE_TAG"

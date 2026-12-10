@@ -1,42 +1,44 @@
-import requests
+import os
 import sys
+import requests
 
 file_name = sys.argv[1]
 scan_type = ''
 
-if file_name == 'gitleaks.json':
+if file_name.endswith('gitleaks.json'):
     scan_type = 'Gitleaks Scan'
-elif file_name == 'njsscan.sarif':
+elif file_name.endswith('njsscan.sarif'):
     scan_type = 'SARIF'
-elif file_name == 'semgrep.json':
+elif file_name.endswith('semgrep.json'):
     scan_type = 'Semgrep JSON Report'
-elif file_name == 'retire.json':
-    scan_type = 'Retire.js Scan'    
+elif file_name.endswith('retire.json'):
+    scan_type = 'Retire.js Scan'
+else:
+    print(f'Unknown report type: {file_name}')
+    sys.exit(1)
 
+token = os.environ['DEFECTDOJO_TOKEN']
+url = 'https://demo.defectdojo.org/api/v2/import-scan/'
+engagement_id = int(21)
 
 headers = {
-    'Authorization': 'Token 5fc3e8b13f09511fad4f9e2ddb434074a7fd4a1a'
+    'Authorization': f'Token {token}'
 }
-
-url = 'https://demo.defectdojo.org/api/v2/import-scan/'
 
 data = {
     'active': True,
-    'verified': True,
+    'verified': False,
     'scan_type': scan_type,
-    'minimum_severity': 'Low',
-    'engagement': 36
+    'minimum_severity': 'Info',
+    'engagement': engagement_id
 }
 
-files = {
-    'file': open(file_name, 'rb')
-    # rb - read binary mode
-    # wb - write binary mode
-}
-
-response = requests.post(url, headers=headers, data=data, files=files)
+with open(file_name, 'rb') as f:
+    files = {'file': (os.path.basename(file_name), f)}
+    response = requests.post(url, headers=headers, data=data, files=files)
 
 if response.status_code == 201:
     print('Scan results imported successfully')
 else:
-    print(f'Failed to import scan results: {response.content}')
+    print(f'Failed to import scan results: {response.status_code} {response.content}')
+    sys.exit(1)

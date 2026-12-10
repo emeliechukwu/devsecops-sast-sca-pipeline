@@ -23,6 +23,7 @@ jobs:
   # Test job: this must pass before the Docker image job can run.
   yarn_test:
     name: Yarn tests
+    needs: gitleaks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -184,40 +185,42 @@ jobs:
 
   # Report upload stays disabled for now, so scanner reports are saved
   # only as GitHub Actions artifacts.
-  # upload_reports:
-  #   name: Upload scanner reports
-  #   runs-on: ubuntu-latest
-  #   if: always()
-  #   needs:
-  #     - gitleaks
-  #     - njsscan
-  #     - semgrep
-  #     - retire
-  #   steps:
-  #     - name: Checkout repository
-  #       uses: actions/checkout@v4
-  #
-  #     - name: Download scanner reports
-  #       uses: actions/download-artifact@v4
-  #       with:
-  #         path: reports
-  #         pattern: "*-report"
-  #         merge-multiple: true
-  #
-  #     - name: Set up Python
-  #       uses: actions/setup-python@v5
-  #       with:
-  #         python-version: "3.x"
-  #
-  #     - name: Install report uploader dependency
-  #       run: python -m pip install requests
-  #
-  #     - name: Upload reports
-  #       run: |
-  #         python3 upload-reports.py reports/gitleaks.json
-  #         python3 upload-reports.py reports/njsscan.sarif
-  #         python3 upload-reports.py reports/semgrep.json
-  #         python3 upload-reports.py reports/retire.json
+  upload_reports:
+    name: Upload scanner reports
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - gitleaks
+      - njsscan
+      - semgrep
+      - retire
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+  
+      - name: Download scanner reports
+        uses: actions/download-artifact@v4
+        with:
+          path: reports
+          pattern: "*-report"
+          merge-multiple: true
+  
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+  
+      - name: Install report uploader dependency
+        run: python -m pip install requests
+  
+      - name: Upload reports
+        env:
+          DEFECTDOJO_TOKEN: ${{ secrets.DEFECTDOJO_TOKEN }}
+        run: |
+          python3 upload-reports.py reports/gitleaks.json
+          python3 upload-reports.py reports/njsscan.sarif
+          python3 upload-reports.py reports/semgrep.json
+          python3 upload-reports.py reports/retire.json
 
   build_image:
     name: Build and push Docker image
